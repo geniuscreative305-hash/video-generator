@@ -1,5 +1,6 @@
 import Groq from 'groq-sdk';
 import { GoogleGenAI, Type } from '@google/genai';
+import { cleanEnv } from '@/lib/env';
 import type { ThemeConfig } from '@/themes/registry';
 import type {
   CameraAngle,
@@ -11,12 +12,12 @@ import type {
 } from './types';
 
 export function isGroqConfigured(): boolean {
-  const key = process.env.GROQ_API_KEY?.trim();
+  const key = cleanEnv(process.env.GROQ_API_KEY);
   return Boolean(key && !key.includes('your_groq_api_key'));
 }
 
 export function isGeminiConfigured(): boolean {
-  const key = process.env.GEMINI_API_KEY?.trim();
+  const key = cleanEnv(process.env.GEMINI_API_KEY);
   return Boolean(key && !key.includes('your_gemini_api_key'));
 }
 
@@ -142,7 +143,7 @@ export async function transcribeInMemoryWithGroq(params: {
     };
   }
 
-  const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+  const groq = new Groq({ apiKey: cleanEnv(process.env.GROQ_API_KEY) });
   const result = await groq.audio.transcriptions.create({
     file: audioFile,
     model: 'whisper-large-v3',
@@ -188,7 +189,7 @@ export async function generateScenesWithGemini(params: {
     };
   }
 
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+  const ai = new GoogleGenAI({ apiKey: cleanEnv(process.env.GEMINI_API_KEY) });
 
   const response = await ai.models.generateContent({
     model: 'gemini-2.5-flash',

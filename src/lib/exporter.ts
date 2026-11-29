@@ -14,6 +14,8 @@ export interface ExportVideoOptions {
   words: WordTimestamp[];
   scenes: SceneBeat[];
   faceStickerUrls?: string[];
+  videoUrl?: string | null;
+  showSubtitles?: boolean;
   onProgress?: (percent: number, stageLabel: string) => void;
 }
 
@@ -72,6 +74,59 @@ async function loadFaceImages(urls: string[]): Promise<HTMLImageElement[]> {
   );
 }
 
+async function loadVideoElement(videoUrl: string): Promise<HTMLVideoElement> {
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    video.src = videoUrl;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+
+    const onLoaded = () => {
+      cleanup();
+      resolve(video);
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('Failed to load uploaded video file for frame compositing.'));
+    };
+    const cleanup = () => {
+      video.removeEventListener('loadeddata', onLoaded);
+      video.removeEventListener('error', onError);
+    };
+
+    video.addEventListener('loadeddata', onLoaded);
+    video.addEventListener('error', onError);
+    video.load();
+  });
+}
+
+async function seekVideoToTime(video: HTMLVideoElement, timeSec: number): Promise<void> {
+  if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+  const clamped = Math.min(Math.max(0, timeSec % video.duration), Math.max(0, video.duration - 0.01));
+  if (Math.abs(video.currentTime - clamped) < 0.005) return;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      video.removeEventListener('seeked', finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, 180);
+    video.addEventListener(
+      'seeked',
+      () => {
+        window.clearTimeout(timer);
+        finish();
+      },
+      { once: true }
+    );
+    video.currentTime = clamped;
+  });
+}
+
 /**
  * Mixes the user's AudioBuffer with SceneBeat SFX triggers into a 48kHz stereo AudioBuffer.
  */
@@ -111,6 +166,8 @@ export async function exportVideoToMp4(options: ExportVideoOptions): Promise<Blo
     words,
     scenes,
     faceStickerUrls = [],
+    videoUrl = null,
+    showSubtitles = true,
     onProgress,
   } = options;
 
@@ -172,8 +229,12 @@ export async function exportVideoToMp4(options: ExportVideoOptions): Promise<Blo
     bitrate: 128_000,
   });
 
-  // Load face stickers if any
+  // Load face stickers & optional user background video
   const faceImages = faceStickerUrls.length > 0 ? await loadFaceImages(faceStickerUrls) : [];
+  let userVideoEl: HTMLVideoElement | null = null;
+  if (theme.engineType === 'video_overlay' && videoUrl) {
+    userVideoEl = await loadVideoElement(videoUrl);
+  }
 
   // Create master 1080x1920 compositing canvas
   const masterCanvas = document.createElement('canvas');
@@ -205,6 +266,10 @@ export async function exportVideoToMp4(options: ExportVideoOptions): Promise<Blo
       const amplitude = sampleEnvelopeAt(envelope60Hz, t);
       const activeBeat = findBeatAtMs(scenes, t * 1000);
 
+      if (userVideoEl) {
+        await seekVideoToTime(userVideoEl, t);
+      }
+
       if (threeStage && glCanvas) {
         threeStage.update(t, amplitude, activeBeat);
         masterCtx.drawImage(glCanvas, 0, 0, width, height);
@@ -218,6 +283,7 @@ export async function exportVideoToMp4(options: ExportVideoOptions): Promise<Blo
           words,
           scenes,
           faceStickerImages: faceImages,
+          showSubtitles,
           overlayOnly: true,
         });
       } else {
@@ -231,6 +297,8 @@ export async function exportVideoToMp4(options: ExportVideoOptions): Promise<Blo
           words,
           scenes,
           faceStickerImages: faceImages,
+          videoElement: userVideoEl,
+          showSubtitles,
           overlayOnly: false,
         });
       }
@@ -298,6 +366,10 @@ export async function exportVideoToMp4(options: ExportVideoOptions): Promise<Blo
     return new Blob([target.buffer], { type: 'video/mp4' });
   } finally {
     threeStage?.dispose();
+    if (userVideoEl) {
+      userVideoEl.pause();
+      userVideoEl.removeAttribute('src');
+    }
     if (videoEncoder.state !== 'closed') videoEncoder.close();
     if (audioEncoder.state !== 'closed') audioEncoder.close();
   }

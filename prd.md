@@ -119,4 +119,5 @@ ZONA BAWAH: MASTER CONTEXT & LOGIKA SISTEM TERKINI (LIVING CONTEXT)
   - Format Voucher: `PG-XXXXX-XXXXX`; Format Order ID: `INV-YYYYMMDD-XXXX`.
 - **Log Pembaruan Resmi:**
   - *v1.0 (Initial Build Complete):* Implementasi penuh seluruh berkas proyek sesuai PRD v1.0, terverifikasi lulus `npx tsc --noEmit` dan `npm run build`.
+  - *v1.1 (Midtrans, Dynamic Theme Inputs & Video Overlay Fix):* Sanitasi kutip/spasi env var (`src/lib/env.ts`), endpoint & Basic Auth `serverKey:` Midtrans Snap + debug non-2xx + loader dinamis `snap.js`, input Playground dinamis (Kategori A `Video Kamu` + toggle Subtitle On/Off untuk `video_overlay`, Kategori B `Fotomu di video · Maks 3`, Kategori C `Voice Over`), komposit video scaled-cover 1080×1920 di `Motion2DRenderer` & `exporter.ts`, dukungan demo `PG-DEMO1-2026A` saat Neon aktif, serta tampilan pesan error spesifik di status bar & toast.
 

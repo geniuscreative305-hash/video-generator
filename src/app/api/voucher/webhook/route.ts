@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { getDb, schema } from '@/db';
+import { getMidtransServerConfig } from '@/lib/env';
 import { VOUCHER_PACKAGES, type VoucherPackageKey } from '@/lib/packages';
 import {
   createSandboxVoucherForPackage,
@@ -20,14 +21,9 @@ interface MidtransWebhookBody {
   sandboxSimulate?: boolean;
 }
 
-function isMidtransConfigured(): boolean {
-  const key = process.env.MIDTRANS_SERVER_KEY?.trim();
-  return Boolean(key && !key.includes('your_key'));
-}
-
 function verifyMidtransSignature(body: MidtransWebhookBody): boolean {
-  const serverKey = process.env.MIDTRANS_SERVER_KEY?.trim();
-  if (!serverKey || serverKey.includes('your_key')) {
+  const { serverKey, configured } = getMidtransServerConfig();
+  if (!configured) {
     return Boolean(body.sandboxSimulate);
   }
   if (!body.order_id || !body.status_code || !body.gross_amount || !body.signature_key) {
@@ -47,7 +43,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'order_id is required' }, { status: 400 });
     }
 
-    if (isMidtransConfigured() && !body.sandboxSimulate && !verifyMidtransSignature(body)) {
+    const { configured } = getMidtransServerConfig();
+    if (configured && !body.sandboxSimulate && !verifyMidtransSignature(body)) {
       return NextResponse.json({ error: 'Invalid Midtrans signature_key' }, { status: 403 });
     }
 

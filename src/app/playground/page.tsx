@@ -31,6 +31,7 @@ import {
   sampleEnvelopeAt,
 } from '@/lib/audio-utils';
 import { buildDeterministicScenes, buildWordTimestampsFromText } from '@/lib/ai-pipeline';
+import { getMidtransSnapScriptConfig } from '@/lib/env';
 import { exportVideoToMp4 } from '@/lib/exporter';
 import { formatDurationCompact, formatIdr, VOUCHER_PACKAGE_LIST, type VoucherPackageKey } from '@/lib/packages';
 import { getStoredLocale, setStoredLocale, type UiLocale } from '@/lib/i18n';
@@ -65,6 +66,8 @@ export default function PlaygroundPage() {
   const [isRecording, setIsRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [mediaName, setMediaName] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [showSubtitles, setShowSubtitles] = useState<boolean>(true);
   const [audioBuffer, setAudioBuffer] = useState<AudioBuffer | null>(null);
   const [envelope60Hz, setEnvelope60Hz] = useState<Float32Array>(new Float32Array(0));
   const [wavBlob, setWavBlob] = useState<Blob | null>(null);
@@ -93,6 +96,7 @@ export default function PlaygroundPage() {
   const [renderProgress, setRenderProgress] = useState(0);
   const [statusMessage, setStatusMessage] = useState('Siapkan bahan, lalu buat videonya.');
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [toastError, setToastError] = useState<string | null>(null);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -144,10 +148,36 @@ export default function PlaygroundPage() {
       void applyVoucherCode(savedVoucher);
     }
 
+    // Dynamically inject Midtrans Snap.js (Production vs Sandbox)
+    const snapCfg = getMidtransSnapScriptConfig();
+    if (snapCfg.clientKey && !snapCfg.clientKey.includes('your_key')) {
+      const existing = document.querySelector<HTMLScriptElement>('script[data-midtrans-snap="true"]');
+      if (!existing) {
+        const script = document.createElement('script');
+        script.src = snapCfg.scriptUrl;
+        script.setAttribute('data-client-key', snapCfg.clientKey);
+        script.setAttribute('data-midtrans-snap', 'true');
+        script.async = true;
+        document.head.appendChild(script);
+      }
+    }
+
     return () => {
       window.removeEventListener('hashchange', syncHash);
     };
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+    };
+  }, [videoUrl]);
+
+  useEffect(() => {
+    if (!toastError) return;
+    const t = window.setTimeout(() => setToastError(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [toastError]);
 
   const handleLocaleChange = (next: UiLocale) => {
     setLocale(next);
@@ -284,6 +314,7 @@ export default function PlaygroundPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setErrorBanner(null);
+    setToastError(null);
     setDownloadUrl(null);
 
     try {
@@ -301,6 +332,19 @@ export default function PlaygroundPage() {
         );
       }
 
+      if (file.type.startsWith('video/')) {
+        const nextVideoUrl = URL.createObjectURL(file);
+        setVideoUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return nextVideoUrl;
+        });
+      } else {
+        setVideoUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return null;
+        });
+      }
+
       setAudioBuffer(decoded.audioBuffer);
       setEnvelope60Hz(decoded.envelope60Hz);
       setWavBlob(decoded.wavBlob);
@@ -308,11 +352,14 @@ export default function PlaygroundPage() {
       setMediaName(file.name);
       setStatusMessage(
         locale === 'id'
-          ? `Audio siap (${decoded.durationSec.toFixed(1)} detik).`
-          : `Audio ready (${decoded.durationSec.toFixed(1)}s).`
+          ? `Bahan siap (${decoded.durationSec.toFixed(1)} detik).`
+          : `Media ready (${decoded.durationSec.toFixed(1)}s).`
       );
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to decode media file');
+      const msg = err instanceof Error ? err.message : 'Failed to decode media file';
+      setErrorBanner(msg);
+      setToastError(msg);
+      setStatusMessage(msg);
     }
   };
 
@@ -467,6 +514,7 @@ export default function PlaygroundPage() {
     setRendering(true);
     setRenderProgress(4);
     setErrorBanner(null);
+    setToastError(null);
     setDownloadUrl(null);
 
     try {
@@ -486,22 +534,33 @@ export default function PlaygroundPage() {
       fd.append('mode', 'full_scenes');
 
       const res = await fetch('/api/generate-scenes', { method: 'POST', body: fd });
-      const data = await res.json();
+      let data: {
+        error?: string;
+        remainingSeconds?: number;
+        words?: WordTimestamp[];
+        scenes?: SceneBeat[];
+        transcript?: string;
+      } = {};
+      try {
+        data = await res.json();
+      } catch {
+        throw new Error(`Server returned HTTP ${res.status} (${res.statusText || 'Invalid JSON'})`);
+      }
 
       if (typeof data.remainingSeconds === 'number') {
         setVoucherInfo((prev) =>
           prev
             ? {
                 ...prev,
-                remainingSeconds: data.remainingSeconds,
-                status: data.remainingSeconds <= 0 ? 'DEPLETED' : 'ACTIVE',
+                remainingSeconds: data.remainingSeconds!,
+                status: data.remainingSeconds! <= 0 ? 'DEPLETED' : 'ACTIVE',
               }
             : prev
         );
       }
 
       if (!res.ok) {
-        throw new Error(data.error || 'Scene generation failed');
+        throw new Error(data.error || `Scene generation failed (HTTP ${res.status})`);
       }
 
       const nextWords: WordTimestamp[] = data.words || [];
@@ -511,6 +570,9 @@ export default function PlaygroundPage() {
       if (data.transcript && !manualTranscript) {
         setManualTranscript(data.transcript);
       }
+
+      const effectiveSubtitles =
+        activeTheme.engineType === 'video_overlay' ? showSubtitles : true;
 
       const mp4Blob = await exportVideoToMp4({
         theme: activeTheme,
@@ -523,6 +585,8 @@ export default function PlaygroundPage() {
         faceStickerUrls: activeTheme.supportsFacePhotos
           ? faceStickers.map((f) => f.dataUrl)
           : [],
+        videoUrl: activeTheme.engineType === 'video_overlay' ? videoUrl : null,
+        showSubtitles: effectiveSubtitles,
         onProgress: (pct, label) => {
           setRenderProgress(pct);
           setStatusMessage(label);
@@ -538,10 +602,11 @@ export default function PlaygroundPage() {
           : '1080x1920 MP4 video complete! Ready to download.'
       );
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Export failed');
-      setStatusMessage(
-        locale === 'id' ? 'Terjadi kendala saat membuat video.' : 'Failed to generate video.'
-      );
+      const exactError =
+        err instanceof Error ? err.message : 'Unexpected error during video generation.';
+      setErrorBanner(exactError);
+      setToastError(exactError);
+      setStatusMessage(exactError);
     } finally {
       setRendering(false);
     }
@@ -656,6 +721,10 @@ export default function PlaygroundPage() {
                   externalWords={words}
                   externalScenes={scenes}
                   faceStickerUrls={faceStickers.map((f) => f.dataUrl)}
+                  videoUrl={activeTheme.engineType === 'video_overlay' ? videoUrl : null}
+                  showSubtitles={
+                    activeTheme.engineType === 'video_overlay' ? showSubtitles : true
+                  }
                   interactiveSampleMode={!audioBuffer}
                 />
               </div>
@@ -839,72 +908,142 @@ export default function PlaygroundPage() {
               </div>
             </section>
 
-            {/* 2. Audio / Video Input (3s - 5 min) */}
-            <section className="lumio-glass rounded-2xl p-5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <FileAudio className="h-4 w-4 text-blue-400" />
-                  <h2 className="text-sm font-bold text-white sm:text-base">
-                    {locale === 'id'
-                      ? 'Suara, Audio, atau Video Narasi (3 dtk – 5 mnt)'
-                      : 'Voice, Audio, or Narrated Video (3s – 5 min)'}
-                  </h2>
-                </div>
-                {durationSec > 0 && (
-                  <span className="rounded-full bg-blue-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-blue-300">
-                    {durationSec.toFixed(1)}s
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={toggleRecording}
-                  className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition ${
-                    isRecording
-                      ? 'border-red-500 bg-red-500/20 text-red-200 shadow-[0_0_20px_rgba(239,68,68,0.3)]'
-                      : 'border-white/10 bg-[#0B0E14]/70 text-white hover:border-blue-500/40'
-                  }`}
-                >
-                  {isRecording ? (
-                    <>
-                      <Square className="h-4 w-4 fill-current" />
-                      <span>
-                        {locale === 'id' ? 'Stop Rekam' : 'Stop Rec'} ({recordSeconds}s)
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="h-4 w-4 text-blue-400" />
-                      <span>{locale === 'id' ? 'Rekam Mikrofon' : 'Record Mic'}</span>
-                    </>
+            {/* 2. Dynamic Media Input: Category A (Video Edit) vs Category C (Voice Over) */}
+            {activeTheme.engineType === 'video_overlay' ? (
+              <section className="lumio-glass rounded-2xl p-5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Film className="h-4 w-4 text-blue-400" />
+                    <h2 className="text-sm font-bold text-white sm:text-base">
+                      {locale === 'id'
+                        ? 'Video Kamu · Maks 5 Menit'
+                        : 'Your Video · Max 5 Min'}
+                    </h2>
+                  </div>
+                  {durationSec > 0 && (
+                    <span className="rounded-full bg-blue-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-blue-300">
+                      {durationSec.toFixed(1)}s
+                    </span>
                   )}
-                </button>
+                </div>
 
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0B0E14]/70 px-4 py-3 text-sm font-bold text-white transition hover:border-blue-500/40">
+                <label className="mt-4 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-blue-500/35 bg-blue-500/10 px-4 py-3.5 text-sm font-bold text-white transition hover:border-blue-400 hover:bg-blue-500/20">
                   <Film className="h-4 w-4 text-blue-400" />
-                  <span>{locale === 'id' ? 'Pilih File Audio / Video' : 'Upload Audio / Video'}</span>
+                  <span>{locale === 'id' ? 'Pilih video' : 'Choose video'}</span>
                   <input
                     type="file"
-                    accept="audio/*,video/*"
+                    accept="video/*"
                     onChange={handleFilePicked}
                     className="hidden"
                   />
                 </label>
-              </div>
 
-              {mediaName && (
-                <div className="mt-3 flex items-center justify-between rounded-xl border border-white/10 bg-[#0B0E14]/60 px-3.5 py-2 text-xs text-slate-300">
-                  <span className="truncate">{mediaName}</span>
-                  <span className="ml-2 shrink-0 text-emerald-400">
-                    {locale === 'id' ? 'Audio diekstrak lokal' : 'Extracted locally'}
-                  </span>
+                {mediaName && (
+                  <div className="mt-3 flex items-center justify-between rounded-xl border border-white/10 bg-[#0B0E14]/60 px-3.5 py-2 text-xs text-slate-300">
+                    <span className="truncate">{mediaName}</span>
+                    <span className="ml-2 shrink-0 text-emerald-400">
+                      {locale === 'id' ? 'Siap overlay lokal' : 'Ready locally'}
+                    </span>
+                  </div>
+                )}
+
+                {/* Subtitle On/Off Toggle Switch */}
+                <div className="mt-4 flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#0B0E14]/65 px-4 py-3">
+                  <div>
+                    <p className="text-xs font-bold text-white sm:text-sm">Subtitle</p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-[#94A3B8]">
+                      {locale === 'id'
+                        ? 'Kata-kata yang mengikuti suaramu. Matikan bila videomu sudah punya subtitle sendiri'
+                        : 'Word-synced captions following your voice. Turn off if your video already has subtitles'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showSubtitles}
+                    aria-label="Toggle subtitles"
+                    onClick={() => setShowSubtitles((v) => !v)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 ${
+                      showSubtitles
+                        ? 'border-blue-400 bg-[#1D63FF]'
+                        : 'border-white/15 bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform duration-200 ${
+                        showSubtitles ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
                 </div>
-              )}
-            </section>
+              </section>
+            ) : (
+              <section className="lumio-glass rounded-2xl p-5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <FileAudio className="h-4 w-4 text-blue-400" />
+                    <h2 className="text-sm font-bold text-white sm:text-base">
+                      {locale === 'id'
+                        ? 'Voice Over · Maks 5 Menit'
+                        : 'Voice Over · Max 5 Min'}
+                    </h2>
+                  </div>
+                  {durationSec > 0 && (
+                    <span className="rounded-full bg-blue-500/15 px-2.5 py-0.5 font-mono text-xs font-semibold text-blue-300">
+                      {durationSec.toFixed(1)}s
+                    </span>
+                  )}
+                </div>
 
-            {/* 3. Conditional Face Stickers (when supportsFacePhotos === true) */}
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={toggleRecording}
+                    className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-bold transition ${
+                      isRecording
+                        ? 'border-red-500 bg-red-500/20 text-red-200 shadow-[0_0_20px_rgba(239,68,68,0.3)]'
+                        : 'border-white/10 bg-[#0B0E14]/70 text-white hover:border-blue-500/40'
+                    }`}
+                  >
+                    {isRecording ? (
+                      <>
+                        <Square className="h-4 w-4 fill-current" />
+                        <span>
+                          {locale === 'id' ? 'Stop Rekam' : 'Stop Rec'} ({recordSeconds}s)
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="h-4 w-4 text-blue-400" />
+                        <span>{locale === 'id' ? 'Rekam Mikrofon' : 'Record Mic'}</span>
+                      </>
+                    )}
+                  </button>
+
+                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-white/10 bg-[#0B0E14]/70 px-4 py-3 text-sm font-bold text-white transition hover:border-blue-500/40">
+                    <Film className="h-4 w-4 text-blue-400" />
+                    <span>{locale === 'id' ? 'Pilih File Audio / Video' : 'Upload Audio / Video'}</span>
+                    <input
+                      type="file"
+                      accept="audio/*,video/*"
+                      onChange={handleFilePicked}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {mediaName && (
+                  <div className="mt-3 flex items-center justify-between rounded-xl border border-white/10 bg-[#0B0E14]/60 px-3.5 py-2 text-xs text-slate-300">
+                    <span className="truncate">{mediaName}</span>
+                    <span className="ml-2 shrink-0 text-emerald-400">
+                      {locale === 'id' ? 'Audio diekstrak lokal' : 'Extracted locally'}
+                    </span>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* 3. Category B: Conditional Face Stickers (when supportsFacePhotos === true) */}
             {activeTheme.supportsFacePhotos && (
               <section className="lumio-glass rounded-2xl p-5">
                 <div className="flex items-center justify-between">
@@ -912,8 +1051,8 @@ export default function PlaygroundPage() {
                     <ImagePlus className="h-4 w-4 text-blue-400" />
                     <h2 className="text-sm font-bold text-white sm:text-base">
                       {locale === 'id'
-                        ? 'Stiker Wajah (Maks. 3 Foto)'
-                        : 'Face Stickers (Max 3 Selfies)'}
+                        ? 'Fotomu di video · Maks 3'
+                        : 'Your Photos in Video · Max 3'}
                     </h2>
                   </div>
                   <span className="text-xs text-slate-400">{faceStickers.length}/3</span>
@@ -1123,6 +1262,24 @@ export default function PlaygroundPage() {
           </div>
         </div>
       </footer>
+
+      {toastError && (
+        <div
+          role="alert"
+          className="fixed right-4 top-20 z-50 max-w-md rounded-2xl border border-red-500/50 bg-[#161C28]/95 px-4 py-3 text-xs text-red-200 shadow-2xl backdrop-blur-md sm:text-sm"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <span>{toastError}</span>
+            <button
+              type="button"
+              onClick={() => setToastError(null)}
+              className="shrink-0 text-xs font-bold text-red-300 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
 
       <VoucherPurchaseModal
         open={purchasePkg !== null}

@@ -11,6 +11,10 @@ export interface MotionDrawContext {
   words: WordTimestamp[];
   scenes: SceneBeat[];
   faceStickerImages?: HTMLImageElement[];
+  /** Uploaded user video element for video_overlay themes (video_podcast, creator_kit) */
+  videoElement?: HTMLVideoElement | null;
+  /** Toggle word-highlighted subtitles (defaults to true) */
+  showSubtitles?: boolean;
   /** When true, skips opaque background fill so it can composite cleanly over a 3D WebGL canvas */
   overlayOnly?: boolean;
 }
@@ -55,122 +59,173 @@ export function drawMotionFrame(
     words,
     scenes,
     faceStickerImages = [],
+    videoElement = null,
+    showSubtitles = true,
     overlayOnly = false,
   } = params;
 
   const scale = width / 1080;
   const timeMs = timeSec * 1000;
   const activeBeat = findActiveBeat(scenes, timeMs);
+  const hasReadyVideo =
+    theme.engineType === 'video_overlay' &&
+    Boolean(videoElement && videoElement.readyState >= 2 && videoElement.videoWidth > 0);
 
   if (!overlayOnly) {
-    // 1. Background gradient ("Lumio Dark Glass" tailored per theme)
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-    if (theme.slug === 'pastel_puff') {
-      bgGrad.addColorStop(0, '#0F172A');
-      bgGrad.addColorStop(0.55, '#1E1B4B');
-      bgGrad.addColorStop(1, '#0B0E14');
+    if (hasReadyVideo && videoElement) {
+      // Scaled-cover draw of the user's uploaded video onto the 9:16 canvas
+      const vw = videoElement.videoWidth;
+      const vh = videoElement.videoHeight;
+      const coverScale = Math.max(width / vw, height / vh);
+      const drawW = vw * coverScale;
+      const drawH = vh * coverScale;
+      const drawX = (width - drawW) / 2;
+      const drawY = (height - drawH) / 2;
+
+      ctx.fillStyle = '#0B0E14';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(videoElement, drawX, drawY, drawW, drawH);
+
+      // Subtle dark bottom/top cinematic vignette so overlays & captions remain legible
+      const vignette = ctx.createLinearGradient(0, 0, 0, height);
+      vignette.addColorStop(0, 'rgba(11, 14, 20, 0.42)');
+      vignette.addColorStop(0.22, 'rgba(11, 14, 20, 0.05)');
+      vignette.addColorStop(0.68, 'rgba(11, 14, 20, 0.12)');
+      vignette.addColorStop(1, 'rgba(11, 14, 20, 0.65)');
+      ctx.fillStyle = vignette;
+      ctx.fillRect(0, 0, width, height);
     } else {
-      bgGrad.addColorStop(0, '#0B0E14');
-      bgGrad.addColorStop(0.48, '#111622');
-      bgGrad.addColorStop(1, '#090D16');
-    }
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, width, height);
+      // 1. Background gradient ("Lumio Dark Glass" tailored per theme)
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+      if (theme.slug === 'pastel_puff') {
+        bgGrad.addColorStop(0, '#0F172A');
+        bgGrad.addColorStop(0.55, '#1E1B4B');
+        bgGrad.addColorStop(1, '#0B0E14');
+      } else {
+        bgGrad.addColorStop(0, '#0B0E14');
+        bgGrad.addColorStop(0.48, '#111622');
+        bgGrad.addColorStop(1, '#090D16');
+      }
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, width, height);
 
-    // Ambient radial glow orb reactive to audio amplitude
-    const orbRadius = (360 + amplitude * 180) * scale;
-    const radGrad = ctx.createRadialGradient(
-      width * 0.5,
-      height * 0.34,
-      10 * scale,
-      width * 0.5,
-      height * 0.34,
-      orbRadius
-    );
-    radGrad.addColorStop(0, `${theme.accentHex}55`);
-    radGrad.addColorStop(0.55, `${theme.secondaryHex}18`);
-    radGrad.addColorStop(1, 'rgba(11, 14, 20, 0)');
-    ctx.fillStyle = radGrad;
-    ctx.fillRect(0, 0, width, height);
+      // Ambient radial glow orb reactive to audio amplitude
+      const orbRadius = (360 + amplitude * 180) * scale;
+      const radGrad = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.34,
+        10 * scale,
+        width * 0.5,
+        height * 0.34,
+        orbRadius
+      );
+      radGrad.addColorStop(0, `${theme.accentHex}55`);
+      radGrad.addColorStop(0.55, `${theme.secondaryHex}18`);
+      radGrad.addColorStop(1, 'rgba(11, 14, 20, 0)');
+      ctx.fillStyle = radGrad;
+      ctx.fillRect(0, 0, width, height);
 
-    // Subtle grid lines for geometric motion depth
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
-    ctx.lineWidth = Math.max(1, 1.5 * scale);
-    const gridStep = 120 * scale;
-    for (let x = 0; x < width; x += gridStep) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
-      ctx.stroke();
-    }
-
-    // 2. Theme-specific Motion Graphic Visual Core
-    if (theme.slug === 'music_beat' || theme.slug === 'creator_kit') {
-      // Audio-reactive concentric pulse rings
-      const cx = width * 0.5;
-      const cy = height * 0.38;
-      for (let ring = 0; ring < 4; ring++) {
-        const radius = (140 + ring * 68 + amplitude * (45 + ring * 20)) * scale;
-        ctx.strokeStyle =
-          ring % 2 === 0
-            ? `rgba(59, 130, 246, ${0.48 - ring * 0.1})`
-            : `rgba(96, 165, 250, ${0.35 - ring * 0.07})`;
-        ctx.lineWidth = (5 - ring) * scale;
+      // Subtle grid lines for geometric motion depth
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
+      ctx.lineWidth = Math.max(1, 1.5 * scale);
+      const gridStep = 120 * scale;
+      for (let x = 0; x < width; x += gridStep) {
         ctx.beginPath();
-        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
         ctx.stroke();
       }
-    } else if (theme.slug === 'pastel_puff') {
-      // Floating soft orbs
-      for (let i = 0; i < 5; i++) {
-        const ox = width * (0.2 + i * 0.15) + Math.sin(timeSec * 1.4 + i) * 35 * scale;
-        const oy = height * (0.28 + (i % 2) * 0.14) + Math.cos(timeSec * 1.1 + i) * 28 * scale;
-        const r = (95 + amplitude * 40) * scale;
-        ctx.fillStyle = i % 2 === 0 ? 'rgba(129, 140, 248, 0.22)' : 'rgba(186, 230, 253, 0.16)';
-        ctx.beginPath();
-        ctx.arc(ox, oy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      // mgtext / story_pop / video_podcast: Glass card + animated audio bars
-      const cardW = 860 * scale;
-      const cardH = 380 * scale;
-      const cardX = (width - cardW) / 2;
-      const cardY = height * 0.24;
 
-      ctx.fillStyle = 'rgba(22, 28, 40, 0.8)';
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+      // 2. Theme-specific Motion Graphic Visual Core
+      if (theme.slug === 'music_beat' || theme.slug === 'creator_kit') {
+        // Audio-reactive concentric pulse rings
+        const cx = width * 0.5;
+        const cy = height * 0.38;
+        for (let ring = 0; ring < 4; ring++) {
+          const radius = (140 + ring * 68 + amplitude * (45 + ring * 20)) * scale;
+          ctx.strokeStyle =
+            ring % 2 === 0
+              ? `rgba(59, 130, 246, ${0.48 - ring * 0.1})`
+              : `rgba(96, 165, 250, ${0.35 - ring * 0.07})`;
+          ctx.lineWidth = (5 - ring) * scale;
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (theme.slug === 'pastel_puff') {
+        // Floating soft orbs
+        for (let i = 0; i < 5; i++) {
+          const ox = width * (0.2 + i * 0.15) + Math.sin(timeSec * 1.4 + i) * 35 * scale;
+          const oy = height * (0.28 + (i % 2) * 0.14) + Math.cos(timeSec * 1.1 + i) * 28 * scale;
+          const r = (95 + amplitude * 40) * scale;
+          ctx.fillStyle = i % 2 === 0 ? 'rgba(129, 140, 248, 0.22)' : 'rgba(186, 230, 253, 0.16)';
+          ctx.beginPath();
+          ctx.arc(ox, oy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        // mgtext / story_pop / video_podcast fallback: Glass card + animated audio bars
+        const cardW = 860 * scale;
+        const cardH = 380 * scale;
+        const cardX = (width - cardW) / 2;
+        const cardY = height * 0.24;
+
+        ctx.fillStyle = 'rgba(22, 28, 40, 0.8)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+        ctx.lineWidth = 2 * scale;
+        drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 36 * scale);
+        ctx.fill();
+        ctx.stroke();
+
+        // Kinetic headline words inside glass card
+        const headline =
+          activeBeat?.kineticWords?.length
+            ? activeBeat.kineticWords.join(' ').toUpperCase()
+            : theme.name.toUpperCase();
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = `800 ${Math.round(58 * scale)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(headline, width * 0.5, cardY + cardH * 0.42, cardW - 80 * scale);
+
+        // Reactive equalizer bars at bottom of glass card
+        const barCount = 24;
+        const barGap = 10 * scale;
+        const totalBarW = cardW - 140 * scale;
+        const barW = (totalBarW - (barCount - 1) * barGap) / barCount;
+        const startX = cardX + 70 * scale;
+        for (let b = 0; b < barCount; b++) {
+          const wave = Math.abs(Math.sin(timeSec * 7.5 + b * 0.55));
+          const barH = (18 + wave * 82 * Math.max(0.2, amplitude * 1.35)) * scale;
+          const bx = startX + b * (barW + barGap);
+          const by = cardY + cardH - 52 * scale - barH;
+          ctx.fillStyle = b % 3 === 0 ? '#60A5FA' : '#1D63FF';
+          drawRoundedRect(ctx, bx, by, barW, barH, 6 * scale);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Kinetic topic callout pill overlay when compositing over user video
+    if (hasReadyVideo && activeBeat?.kineticWords?.length) {
+      const calloutText = activeBeat.kineticWords.slice(0, 3).join(' ').toUpperCase();
+      ctx.font = `800 ${Math.round(34 * scale)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+      const textW = Math.min(820 * scale, ctx.measureText(calloutText).width + 56 * scale);
+      const pillX = (width - textW) / 2;
+      const pillY = 112 * scale;
+      const pillH = 68 * scale;
+
+      ctx.fillStyle = 'rgba(22, 28, 40, 0.78)';
+      ctx.strokeStyle = 'rgba(96, 165, 250, 0.45)';
       ctx.lineWidth = 2 * scale;
-      drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 36 * scale);
+      drawRoundedRect(ctx, pillX, pillY, textW, pillH, 34 * scale);
       ctx.fill();
       ctx.stroke();
 
-      // Kinetic headline words inside glass card
-      const headline =
-        activeBeat?.kineticWords?.length
-          ? activeBeat.kineticWords.join(' ').toUpperCase()
-          : theme.name.toUpperCase();
       ctx.fillStyle = '#F8FAFC';
-      ctx.font = `800 ${Math.round(58 * scale)}px "Plus Jakarta Sans", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(headline, width * 0.5, cardY + cardH * 0.42, cardW - 80 * scale);
-
-      // Reactive equalizer bars at bottom of glass card
-      const barCount = 24;
-      const barGap = 10 * scale;
-      const totalBarW = cardW - 140 * scale;
-      const barW = (totalBarW - (barCount - 1) * barGap) / barCount;
-      const startX = cardX + 70 * scale;
-      for (let b = 0; b < barCount; b++) {
-        const wave = Math.abs(Math.sin(timeSec * 7.5 + b * 0.55));
-        const barH = (18 + wave * 82 * Math.max(0.2, amplitude * 1.35)) * scale;
-        const bx = startX + b * (barW + barGap);
-        const by = cardY + cardH - 52 * scale - barH;
-        ctx.fillStyle = b % 3 === 0 ? '#60A5FA' : '#1D63FF';
-        drawRoundedRect(ctx, bx, by, barW, barH, 6 * scale);
-        ctx.fill();
-      }
+      ctx.fillText(calloutText, width * 0.5, pillY + pillH / 2, textW - 32 * scale);
     }
   }
 
@@ -200,7 +255,9 @@ export function drawMotionFrame(
   ctx.fillRect(60 * scale, 54 * scale, (width - 120 * scale) * progress, 8 * scale);
 
   // 5. Word-Highlighted Kinetic Subtitles (Lower Safe Zone for TikTok / Reels)
-  drawWordSubtitles(ctx, { width, height, scale, timeMs, words, activeBeat });
+  if (showSubtitles) {
+    drawWordSubtitles(ctx, { width, height, scale, timeMs, words, activeBeat });
+  }
 }
 
 function drawWordSubtitles(

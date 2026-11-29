@@ -1,17 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { and, eq, gt, gte, sql } from 'drizzle-orm';
-import { getDb, schema } from '@/db';
+import { getDb, isDatabaseConfigured, schema } from '@/db';
 import { getThemeBySlug, THEMES } from '@/themes/registry';
 import {
   buildWordTimestampsFromText,
   generateScenesWithGemini,
+  isGeminiConfigured,
+  isGroqConfigured,
   transcribeInMemoryWithGroq,
 } from '@/lib/ai-pipeline';
 import { getSandboxState } from '@/lib/sandbox-store';
 import type { SpokenLanguage } from '@/lib/types';
 
+const DEMO_VOUCHER_CODE = 'PG-DEMO1-2026A';
+
 export async function POST(request: NextRequest) {
   try {
+    const dbConfigured = isDatabaseConfigured();
+    const groqConfigured = isGroqConfigured();
+    const geminiConfigured = isGeminiConfigured();
+
     const formData = await request.formData();
     const audioEntry = formData.get('audio');
     const voucherCode = String(formData.get('voucherCode') ?? '')
@@ -27,7 +35,7 @@ export async function POST(request: NextRequest) {
 
     if (!(audioEntry instanceof File)) {
       return NextResponse.json(
-        { error: 'Audio file/recording is required.' },
+        { error: 'Audio file/recording is required (missing FormData "audio").' },
         { status: 400 }
       );
     }
@@ -41,7 +49,9 @@ export async function POST(request: NextRequest) {
     const durationSec = Math.ceil(rawDuration);
     if (!Number.isFinite(durationSec) || durationSec < 3 || durationSec > 300) {
       return NextResponse.json(
-        { error: 'Audio duration must be between 3 seconds and 5 minutes (300 seconds).' },
+        {
+          error: `Audio duration (${rawDuration}s) must be between 3 seconds and 5 minutes (300 seconds).`,
+        },
         { status: 400 }
       );
     }
@@ -53,72 +63,117 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const db = getDb();
+    const db = dbConfigured ? getDb() : null;
     let voucherId = '';
     let remainingSeconds = 0;
     let didDeduct = false;
 
     if (db) {
-      if (mode === 'full_scenes') {
-        // Atomic credit check + deduction in a single conditional PostgreSQL UPDATE
-        const updatedRows = await db
-          .update(schema.vouchers)
-          .set({
-            remaining_seconds: sql`${schema.vouchers.remaining_seconds} - ${durationSec}`,
-            status: sql`CASE WHEN ${schema.vouchers.remaining_seconds} - ${durationSec} <= 0 THEN 'DEPLETED' ELSE 'ACTIVE' END`,
-          })
-          .where(
-            and(
-              eq(schema.vouchers.code, voucherCode),
-              eq(schema.vouchers.status, 'ACTIVE'),
-              gt(schema.vouchers.expires_at, new Date()),
-              gte(schema.vouchers.remaining_seconds, durationSec)
-            )
-          )
-          .returning();
-
-        if (updatedRows.length === 0) {
-          return NextResponse.json(
-            {
-              error:
-                'Voucher is inactive, expired, or has insufficient remaining seconds for this audio.',
-            },
-            { status: 402 }
-          );
+      try {
+        // Ensure PG-DEMO1-2026A always exists and stays usable in Neon demo mode
+        if (voucherCode === DEMO_VOUCHER_CODE) {
+          const demoExpiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+          await db
+            .insert(schema.vouchers)
+            .values({
+              code: DEMO_VOUCHER_CODE,
+              package_name: '30_MIN',
+              initial_seconds: 1800,
+              remaining_seconds: 1800,
+              expires_at: demoExpiry,
+              status: 'ACTIVE',
+            })
+            .onConflictDoNothing();
         }
 
-        voucherId = updatedRows[0].id;
-        remainingSeconds = Math.max(0, updatedRows[0].remaining_seconds);
-        didDeduct = true;
-
-        await db.insert(schema.usage_logs).values({
-          voucher_id: voucherId,
-          theme_slug: theme.slug,
-          audio_duration_sec: durationSec,
-          action_type: 'DEDUCT',
-        });
-      } else {
-        const rows = await db
-          .select()
-          .from(schema.vouchers)
-          .where(
-            and(
-              eq(schema.vouchers.code, voucherCode),
-              eq(schema.vouchers.status, 'ACTIVE'),
-              gt(schema.vouchers.expires_at, new Date()),
-              gt(schema.vouchers.remaining_seconds, 0)
+        if (mode === 'full_scenes') {
+          // Atomic credit check + deduction in a single conditional PostgreSQL UPDATE
+          const updatedRows = await db
+            .update(schema.vouchers)
+            .set({
+              remaining_seconds: sql`${schema.vouchers.remaining_seconds} - ${durationSec}`,
+              status: sql`CASE WHEN ${schema.vouchers.remaining_seconds} - ${durationSec} <= 0 THEN 'DEPLETED' ELSE 'ACTIVE' END`,
+            })
+            .where(
+              and(
+                eq(schema.vouchers.code, voucherCode),
+                eq(schema.vouchers.status, 'ACTIVE'),
+                gt(schema.vouchers.expires_at, new Date()),
+                gte(schema.vouchers.remaining_seconds, durationSec)
+              )
             )
-          )
-          .limit(1);
+            .returning();
 
-        if (rows.length === 0) {
-          return NextResponse.json(
-            { error: 'Active voucher required before generating subtitles.' },
-            { status: 402 }
-          );
+          if (updatedRows.length === 0) {
+            const existing = await db
+              .select()
+              .from(schema.vouchers)
+              .where(eq(schema.vouchers.code, voucherCode))
+              .limit(1);
+
+            if (existing.length === 0) {
+              return NextResponse.json(
+                { error: `Voucher ${voucherCode} not found in database.` },
+                { status: 402 }
+              );
+            }
+            const v = existing[0];
+            if (v.expires_at <= new Date() || v.status === 'EXPIRED') {
+              return NextResponse.json(
+                { error: `Voucher ${voucherCode} has expired.` },
+                { status: 402 }
+              );
+            }
+            return NextResponse.json(
+              {
+                error: `Voucher ${voucherCode} has ${v.remaining_seconds}s remaining, but this audio needs ${durationSec}s.`,
+              },
+              { status: 402 }
+            );
+          }
+
+          voucherId = updatedRows[0].id;
+          remainingSeconds = Math.max(0, updatedRows[0].remaining_seconds);
+          didDeduct = true;
+
+          await db.insert(schema.usage_logs).values({
+            voucher_id: voucherId,
+            theme_slug: theme.slug,
+            audio_duration_sec: durationSec,
+            action_type: 'DEDUCT',
+          });
+        } else {
+          const rows = await db
+            .select()
+            .from(schema.vouchers)
+            .where(
+              and(
+                eq(schema.vouchers.code, voucherCode),
+                eq(schema.vouchers.status, 'ACTIVE'),
+                gt(schema.vouchers.expires_at, new Date()),
+                gt(schema.vouchers.remaining_seconds, 0)
+              )
+            )
+            .limit(1);
+
+          if (rows.length === 0) {
+            return NextResponse.json(
+              { error: `Voucher ${voucherCode} is inactive, expired, or has 0 seconds left.` },
+              { status: 402 }
+            );
+          }
+          voucherId = rows[0].id;
+          remainingSeconds = rows[0].remaining_seconds;
         }
-        voucherId = rows[0].id;
-        remainingSeconds = rows[0].remaining_seconds;
+      } catch (dbError) {
+        const dbMsg = dbError instanceof Error ? dbError.message : String(dbError);
+        console.error('[generate-scenes DB Error]', dbError);
+        return NextResponse.json(
+          {
+            error: `Database query failed (DATABASE_URL=${dbConfigured ? 'configured' : 'missing'}): ${dbMsg}`,
+          },
+          { status: 500 }
+        );
       }
     } else {
       // Sandbox Mode
@@ -245,9 +300,15 @@ export async function POST(request: NextRequest) {
 
       const message =
         aiError instanceof Error ? aiError.message : 'AI scene generation failed.';
+      console.error('[generate-scenes AI Error]', {
+        groqConfigured,
+        geminiConfigured,
+        themeSlug: theme.slug,
+        message,
+      });
       return NextResponse.json(
         {
-          error: `${message} Your ${durationSec}s voucher credit has been automatically refunded.`,
+          error: `AI pipeline error (Groq=${groqConfigured ? 'configured' : 'sandbox'}, Gemini=${geminiConfigured ? 'configured' : 'sandbox'}): ${message}. Your ${durationSec}s voucher credit has been automatically refunded.`,
           refunded: didDeduct,
           remainingSeconds,
         },

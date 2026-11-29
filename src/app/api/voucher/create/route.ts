@@ -1,17 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { eq, like, desc } from 'drizzle-orm';
 import { getDb, schema } from '@/db';
+import { getMidtransServerConfig } from '@/lib/env';
 import { VOUCHER_PACKAGES, type VoucherPackageKey } from '@/lib/packages';
 import {
   formatJakartaDateStamp,
   generateSandboxOrderId,
   getSandboxState,
 } from '@/lib/sandbox-store';
-
-function isMidtransConfigured(): boolean {
-  const key = process.env.MIDTRANS_SERVER_KEY?.trim();
-  return Boolean(key && !key.includes('your_key'));
-}
 
 async function generateUniqueOrderId(db: NonNullable<ReturnType<typeof getDb>>): Promise<string> {
   const dateStamp = formatJakartaDateStamp();
@@ -40,6 +36,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'orderId is required' }, { status: 400 });
   }
 
+  const midtrans = getMidtransServerConfig();
   const db = getDb();
   if (db) {
     const rows = await db
@@ -69,7 +66,7 @@ export async function GET(request: NextRequest) {
       paymentStatus: tx.payment_status,
       voucherCode,
       paidAt: tx.paid_at?.toISOString() ?? null,
-      sandboxMode: !isMidtransConfigured(),
+      sandboxMode: !midtrans.configured,
     });
   }
 
@@ -114,7 +111,7 @@ export async function POST(request: NextRequest) {
     const spec = VOUCHER_PACKAGES[pkgKey];
     const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
     const db = getDb();
-    const midtransReady = isMidtransConfigured();
+    const midtrans = getMidtransServerConfig();
 
     let orderId = '';
     if (db) {
@@ -141,19 +138,13 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    if (midtransReady) {
-      const isProd = process.env.MIDTRANS_IS_PRODUCTION === 'true';
-      const baseUrl = isProd
-        ? 'https://app.midtrans.com/snap/v1/transactions'
-        : 'https://app.sandbox.midtrans.com/snap/v1/transactions';
-      const authHeader = Buffer.from(`${process.env.MIDTRANS_SERVER_KEY}:`).toString('base64');
-
-      const snapResp = await fetch(baseUrl, {
+    if (midtrans.configured) {
+      const snapResp = await fetch(midtrans.snapApiUrl, {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
           Accept: 'application/json',
-          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/json',
+          Authorization: midtrans.authHeader,
         },
         body: JSON.stringify({
           transaction_details: {
@@ -178,9 +169,36 @@ export async function POST(request: NextRequest) {
 
       if (!snapResp.ok) {
         const errText = await snapResp.text();
+        let midtransMessage = errText;
+        try {
+          const parsedErr = JSON.parse(errText) as {
+            error_messages?: string[];
+            status_message?: string;
+          };
+          midtransMessage =
+            parsedErr.error_messages?.join('; ') ||
+            parsedErr.status_message ||
+            errText;
+        } catch {
+          // Keep raw text if not JSON
+        }
+        const envLabel = midtrans.isProd ? 'production' : 'sandbox';
+        console.error('[Midtrans Snap Error]', {
+          status: snapResp.status,
+          environment: envLabel,
+          endpoint: midtrans.snapApiUrl,
+          orderId,
+          midtransMessage,
+        });
         return NextResponse.json(
-          { error: `Midtrans Snap request failed: ${errText}` },
-          { status: 502 }
+          {
+            error: `Midtrans Snap (${envLabel}) HTTP ${snapResp.status} [${midtrans.snapApiUrl}]: ${midtransMessage}`,
+            midtransStatus: snapResp.status,
+            endpoint: midtrans.snapApiUrl,
+            environment: envLabel,
+            midtransMessage,
+          },
+          { status: snapResp.status >= 400 && snapResp.status < 500 ? snapResp.status : 502 }
         );
       }
 

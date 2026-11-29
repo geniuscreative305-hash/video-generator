@@ -30,6 +30,8 @@ interface LiveStagePreviewProps {
   externalWords?: WordTimestamp[];
   externalScenes?: SceneBeat[];
   faceStickerUrls?: string[];
+  videoUrl?: string | null;
+  showSubtitles?: boolean;
   /** When true, runs an autonomous subtle preview loop and allows click-to-play demo sound */
   interactiveSampleMode?: boolean;
   showAudioButton?: boolean;
@@ -44,6 +46,8 @@ export function LiveStagePreview({
   externalWords,
   externalScenes,
   faceStickerUrls = [],
+  videoUrl = null,
+  showSubtitles = true,
   interactiveSampleMode = false,
   showAudioButton = false,
 }: LiveStagePreviewProps) {
@@ -174,6 +178,8 @@ export function LiveStagePreview({
           words={activeWords}
           scenes={activeScenes}
           faceStickerUrls={faceStickerUrls}
+          videoUrl={videoUrl}
+          showSubtitles={showSubtitles}
         />
       )}
 

@@ -15,10 +15,27 @@ interface VoucherPurchaseModalProps {
 interface CreatedOrderInfo {
   orderId: string;
   amountIdr: number;
+  snapToken: string | null;
   qrisPayload: string;
   redirectUrl: string | null;
   expiresAt: string;
   sandboxMode: boolean;
+}
+
+declare global {
+  interface Window {
+    snap?: {
+      pay: (
+        token: string,
+        callbacks?: {
+          onSuccess?: () => void;
+          onPending?: () => void;
+          onError?: (err: unknown) => void;
+          onClose?: () => void;
+        }
+      ) => void;
+    };
+  }
 }
 
 export function VoucherPurchaseModal({
@@ -249,12 +266,34 @@ export function VoucherPurchaseModal({
               </p>
             </div>
 
+            {order.snapToken && typeof window !== 'undefined' && window.snap?.pay && (
+              <button
+                type="button"
+                onClick={() => {
+                  window.snap?.pay(order.snapToken!, {
+                    onError: (snapErr) => {
+                      setError(
+                        `Midtrans Snap error: ${
+                          snapErr instanceof Error ? snapErr.message : JSON.stringify(snapErr)
+                        }`
+                      );
+                    },
+                  });
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#1D63FF] to-[#3B82F6] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_24px_rgba(29,99,255,0.35)] transition hover:brightness-110"
+              >
+                <span>
+                  {locale === 'id' ? 'Bayar via Midtrans Snap QRIS' : 'Pay with Midtrans Snap QRIS'}
+                </span>
+              </button>
+            )}
+
             {order.redirectUrl && (
               <a
                 href={order.redirectUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#1D63FF] to-[#3B82F6] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_0_24px_rgba(29,99,255,0.35)] transition hover:brightness-110"
+                className="flex w-full items-center justify-center gap-2 rounded-full border border-blue-500/40 bg-blue-500/15 px-4 py-2.5 text-sm font-semibold text-blue-200 transition hover:bg-blue-500/25 hover:text-white"
               >
                 <span>{locale === 'id' ? 'Buka Halaman Midtrans Snap' : 'Open Midtrans Snap Page'}</span>
                 <ExternalLink className="h-4 w-4" />
