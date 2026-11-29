@@ -137,7 +137,7 @@ export function drawMotionFrame(
       }
 
       // 2. Theme-specific Motion Graphic Visual Core
-      if (theme.slug === 'music_beat' || theme.slug === 'creator_kit') {
+      if (theme.slug === 'music_beat') {
         // Audio-reactive concentric pulse rings
         const cx = width * 0.5;
         const cy = height * 0.38;
@@ -152,6 +152,22 @@ export function drawMotionFrame(
           ctx.arc(cx, cy, radius, 0, Math.PI * 2);
           ctx.stroke();
         }
+      } else if (theme.engineType === 'video_overlay') {
+        // Sample studio speaker silhouette backdrop when no user video is uploaded yet
+        const headX = width * 0.5;
+        const headY = height * 0.34;
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
+        ctx.beginPath();
+        ctx.arc(headX, headY, 130 * scale, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(headX, headY + 260 * scale, 260 * scale, 180 * scale, 0, Math.PI, 0);
+        ctx.fill();
+
+        // Subtle studio microphone shape in foreground
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        drawRoundedRect(ctx, headX - 42 * scale, headY + 135 * scale, 84 * scale, 150 * scale, 36 * scale);
+        ctx.fill();
       } else if (theme.slug === 'pastel_puff') {
         // Floating soft orbs
         for (let i = 0; i < 5; i++) {
@@ -206,26 +222,46 @@ export function drawMotionFrame(
       }
     }
 
-    // Kinetic topic callout pill overlay when compositing over user video
-    if (hasReadyVideo && activeBeat?.kineticWords?.length) {
-      const calloutText = activeBeat.kineticWords.slice(0, 3).join(' ').toUpperCase();
-      ctx.font = `800 ${Math.round(34 * scale)}px "Plus Jakarta Sans", system-ui, sans-serif`;
-      const textW = Math.min(820 * scale, ctx.measureText(calloutText).width + 56 * scale);
-      const pillX = (width - textW) / 2;
-      const pillY = 112 * scale;
-      const pillH = 68 * scale;
+    // Overlay callouts for Video Edit themes (works both on uploaded video and sample backdrop)
+    if (theme.engineType === 'video_overlay') {
+      const calloutText = activeBeat?.kineticWords?.length
+        ? activeBeat.kineticWords.slice(0, 3).join(' ')
+        : theme.name;
 
-      ctx.fillStyle = 'rgba(22, 28, 40, 0.78)';
-      ctx.strokeStyle = 'rgba(96, 165, 250, 0.45)';
-      ctx.lineWidth = 2 * scale;
-      drawRoundedRect(ctx, pillX, pillY, textW, pillH, 34 * scale);
-      ctx.fill();
-      ctx.stroke();
+      if (theme.slug === 'video_podcast') {
+        // Story Telling: crisp white editorial popup card
+        const cardW = 680 * scale;
+        const cardH = 190 * scale;
+        const cardX = (width - cardW) / 2;
+        const cardY = height * 0.28;
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
+        drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28 * scale);
+        ctx.fill();
+        ctx.fillStyle = '#0F172A';
+        ctx.font = `800 ${Math.round(44 * scale)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(calloutText, width * 0.5, cardY + cardH / 2, cardW - 56 * scale);
+      } else {
+        // Creator Kit: sleek floating white/blue creator badge pill
+        ctx.font = `800 ${Math.round(36 * scale)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+        const textW = Math.min(720 * scale, ctx.measureText(calloutText).width + 72 * scale);
+        const pillX = 74 * scale;
+        const pillY = height * 0.55;
+        const pillH = 74 * scale;
 
-      ctx.fillStyle = '#F8FAFC';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(calloutText, width * 0.5, pillY + pillH / 2, textW - 32 * scale);
+        ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
+        ctx.strokeStyle = 'rgba(59, 130, 246, 0.35)';
+        ctx.lineWidth = 2 * scale;
+        drawRoundedRect(ctx, pillX, pillY, textW, pillH, 37 * scale);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#0F172A';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(calloutText, pillX + textW / 2, pillY + pillH / 2, textW - 36 * scale);
+      }
     }
   }
 

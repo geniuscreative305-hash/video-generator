@@ -275,7 +275,7 @@ export const THEMES: ThemeConfig[] = [
       'HUD kreator retensi tinggi dengan bilah progres dinamis, popup penekanan, dan stiker reaksi.',
     bestFor: ['TikTok & Reels', 'YouTube Shorts', 'Tutorial Overlays', 'Reaction Edits'],
     bestForId: ['TikTok & Reels', 'YouTube Shorts', 'Overlay Tutorial', 'Edit Reaksi'],
-    supportsFacePhotos: true,
+    supportsFacePhotos: false,
     geminiSystemPrompt:
       'Direct a high-retention Creator Kit overlay. Highlight hook words in kineticWords, switch expressions rapidly to keep attention, and trigger "pop" or "vine_boom" on key takeaways.',
     defaultSfx: ['pop', 'whoosh', 'vine_boom'],

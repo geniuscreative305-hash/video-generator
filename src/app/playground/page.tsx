@@ -332,7 +332,9 @@ export default function PlaygroundPage() {
         );
       }
 
-      if (file.type.startsWith('video/')) {
+      const isVideoFile =
+        file.type.startsWith('video/') || /\.(mp4|mov|webm|m4v|mkv|avi)$/i.test(file.name);
+      if (isVideoFile) {
         const nextVideoUrl = URL.createObjectURL(file);
         setVideoUrl((prev) => {
           if (prev) URL.revokeObjectURL(prev);
@@ -349,6 +351,8 @@ export default function PlaygroundPage() {
       setEnvelope60Hz(decoded.envelope60Hz);
       setWavBlob(decoded.wavBlob);
       setDurationSec(decoded.durationSec);
+      setPreviewTimeSec(0.15);
+      setPreviewAmplitude(sampleEnvelopeAt(decoded.envelope60Hz, 0.15));
       setMediaName(file.name);
       setStatusMessage(
         locale === 'id'
@@ -356,7 +360,13 @@ export default function PlaygroundPage() {
           : `Media ready (${decoded.durationSec.toFixed(1)}s).`
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to decode media file';
+      const rawMsg = err instanceof Error ? err.message : 'Failed to decode media file';
+      const msg =
+        /unable to decode audio data|encodingerror/i.test(rawMsg)
+          ? locale === 'id'
+            ? 'Video ini tidak memiliki track suara atau format audionya belum didukung browser. Pilih video yang ada suaranya.'
+            : 'This video has no readable audio track or uses an unsupported audio codec. Please choose a narrated video.'
+          : rawMsg;
       setErrorBanner(msg);
       setToastError(msg);
       setStatusMessage(msg);
@@ -619,19 +629,33 @@ export default function PlaygroundPage() {
   ];
 
   const guideSteps =
-    locale === 'id'
-      ? [
-          'Pakai kode voucher aktif atau beli paket menit via QRIS.',
-          'Rekam suara langsung atau unggah audio/video (3 detik–5 menit).',
-          'Atur subtitle opsional, FPS (24/30/60), dan bahasa ujaran.',
-          'Klik "Buat video" untuk render 1080x1920 MP4 langsung di browser.',
-        ]
-      : [
-          'Apply an active voucher code or top up via Midtrans QRIS.',
-          'Record from mic or upload an audio/video file (3s–5 min).',
-          'Optionally edit subtitles, pick FPS (24/30/60), and spoken language.',
-          'Click "Make video" to export crisp 1080x1920 MP4 in your browser.',
-        ];
+    activeTheme.engineType === 'video_overlay'
+      ? locale === 'id'
+        ? [
+            'Masukkan kode voucher (atau beli paket via QRIS).',
+            'Pilih videomu yang ada narasi atau obrolannya, maks 5 menit.',
+            'Atur subtitle opsional — matikan bila videomu sudah punya subtitle sendiri.',
+            'Ketuk Buat video dan tetap di halaman ini sampai siap diunduh.',
+          ]
+        : [
+            'Enter your voucher code (or top up via QRIS).',
+            'Choose your narrated video (max 5 minutes).',
+            'Adjust optional subtitles — turn off if your video already has captions.',
+            'Tap Make video and stay on this page until your MP4 is ready.',
+          ]
+      : locale === 'id'
+        ? [
+            'Pakai kode voucher aktif atau beli paket menit via QRIS.',
+            'Rekam suara langsung atau unggah audio/video (3 detik–5 menit).',
+            'Atur subtitle opsional, FPS (24/30/60), dan bahasa ujaran.',
+            'Klik "Buat video" untuk render 1080x1920 MP4 langsung di browser.',
+          ]
+        : [
+            'Apply an active voucher code or top up via Midtrans QRIS.',
+            'Record from mic or upload an audio/video file (3s–5 min).',
+            'Optionally edit subtitles, pick FPS (24/30/60), and spoken language.',
+            'Click "Make video" to export crisp 1080x1920 MP4 in your browser.',
+          ];
 
   return (
     <div className="min-h-screen pb-28 text-[#F8FAFC]">
@@ -937,6 +961,12 @@ export default function PlaygroundPage() {
                     className="hidden"
                   />
                 </label>
+
+                <p className="mt-3 text-xs leading-relaxed text-[#94A3B8]">
+                  {locale === 'id'
+                    ? 'Video apa pun yang ada narasi atau obrolannya, sampai 5 menit: satu orang, podcast beberapa orang, vlog, tutorial, atau rekaman dengan voice over. Perangkatmu membuat salinan ringan dan memakai suaranya sebagai voice over; berkas asli tidak diubah dan tidak dikirim ke mana pun.'
+                    : 'Any video with narration or conversation up to 5 minutes: solo talking head, multi-host podcast, vlog, tutorial, or voiceover clip. Your device keeps the original video locally without uploading it anywhere.'}
+                </p>
 
                 {mediaName && (
                   <div className="mt-3 flex items-center justify-between rounded-xl border border-white/10 bg-[#0B0E14]/60 px-3.5 py-2 text-xs text-slate-300">

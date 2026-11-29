@@ -122,10 +122,31 @@ export function ThemeStageThumbnail({ theme, locale }: ThemeStageThumbnailProps)
       );
     }
 
+    if (theme.slug === 'video_podcast') {
+      return (
+        <div className="flex w-full flex-col items-center justify-center gap-3 px-4 pt-5">
+          <div className="flex h-24 w-full flex-col items-center justify-center rounded-xl border border-white/10 bg-slate-900/90 p-3">
+            <div className="rounded-lg bg-white px-3 py-2 text-center shadow-lg">
+              <p className="text-[11px] font-extrabold text-slate-900">
+                {locale === 'id' ? 'Cerita lengkap' : 'Full breakdown'}
+              </p>
+              <p className="text-[9px] font-semibold text-blue-600">Story Telling</p>
+            </div>
+          </div>
+          <div className="h-1.5 w-3/4 overflow-hidden rounded-full bg-white/10">
+            <div className="h-full w-2/3 rounded-full bg-blue-500" />
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="flex w-full flex-col items-center justify-center gap-3 px-4 pt-5">
-        <div className="flex h-20 w-full items-center justify-center rounded-xl border border-blue-500/25 bg-slate-900/90">
-          <Video className="h-9 w-9 text-blue-400" />
+        <div className="relative flex h-24 w-full items-center justify-start rounded-xl border border-blue-500/25 bg-slate-900/90 p-3">
+          <Video className="mx-auto h-9 w-9 text-blue-400/35" />
+          <span className="absolute bottom-3 left-3 rounded-full bg-white px-2.5 py-1 text-[10px] font-extrabold text-slate-900 shadow-md">
+            {locale === 'id' ? '✦ Creator Kit' : '✦ Creator Kit'}
+          </span>
         </div>
         <div className="h-1.5 w-3/4 overflow-hidden rounded-full bg-white/10">
           <div className="h-full w-2/3 rounded-full bg-blue-500" />
