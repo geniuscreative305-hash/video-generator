@@ -1,0 +1,97 @@
+@import "tailwindcss";
+
+:root {
+  --bg-obsidian: #0B0E14;
+  --bg-navy: #111622;
+  --surface-glass: rgba(22, 28, 40, 0.75);
+  --border-glass: rgba(255, 255, 255, 0.08);
+  --accent-blue: #1D63FF;
+  --accent-blue-bright: #3B82F6;
+  --text-primary: #F8FAFC;
+  --text-muted: #94A3B8;
+  --text-sky: #60A5FA;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: #0B0E14;
+  color: #F8FAFC;
+}
+
+body {
+  background: radial-gradient(ellipse 80% 45% at 50% -10%, rgba(29, 99, 255, 0.22), transparent 65%),
+    linear-gradient(180deg, #0B0E14 0%, #111622 100%);
+  color: #F8FAFC;
+  min-height: 100vh;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.lumio-glass {
+  background-color: rgba(22, 28, 40, 0.75);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lumio-glow {
+  box-shadow: 0 0 30px rgba(29, 99, 255, 0.25);
+}
+
+@keyframes marquee-scroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marquee-scroll 34s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03) 25%,
+    rgba(59, 130, 246, 0.1) 50%,
+    rgba(255, 255, 255, 0.03) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s infinite;
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0B0E14;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(59, 130, 246, 0.5);
+}
+
